@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 import config as C
 from templates import breadcrumbs_html, card, country_links, esc, esc_attr, page
-from listing_contract import LEGACY_RUSSIAN_REGION, country_for, newest_first
+from listing_contract import LEGACY_RUSSIAN_REGION, country_for, country_label, newest_first
 
 
 DIRECTORY = "/geografiya/"
@@ -153,7 +153,7 @@ def build_directory(objects, local_paths, write_page, urls):
                 continue
             rows = newest_first(rows)
             country, region, city = names[identity]
-            area = " · ".join(dict.fromkeys(x for x in (country, region) if x))
+            area = " · ".join(dict.fromkeys(country_label(x) for x in (country, region) if x))
             local_path = f'/gorod/{C.slugify(city)}/{category}/'
             # Use an existing regional URL only if it contains this exact collection.
             ids = {row["id"] for row in rows}
