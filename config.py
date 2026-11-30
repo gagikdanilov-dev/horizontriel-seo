@@ -33,7 +33,7 @@ COUNTRY_PAGES = {
 # Exact Tilda paths verified as published on 2026-11-27.
 # Other destinations keep using the existing main-site catalog router.
 PUBLISHED_COUNTRY_PAGES = frozenset({"/cyprus", "/turkey", "/dubai", "/spain"})
-CURRENCY_LABELS = {"RUB": "₽", "EUR": "€", "USD": "USD", "AED": "AED", "TRY": "TRY"}
+CURRENCY_LABELS = {"RUB": "₽", "EUR": "€", "USD": "USD", "AED": "AED", "TRY": "TRY", "GBP": "£"}
 
 # ── Основной SEO-регион ──
 SEO_REGION = "Ставропольский край"
