@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 import config as C
-from config import BRAND, SITE_BASE, MAIN_SITE, COUNTRY_PAGES, fmt_price_plain
+from config import BRAND, SITE_BASE, MAIN_SITE, COUNTRY_PAGES, fmt_price_plain, plural_ru
 from listing_contract import basement_floor, complex_label, is_recent_listing, listing_date
 
 
@@ -385,6 +385,15 @@ def country_links():
             + '</div>')
 
 
+def listing_quantity_html(obj):
+    count = obj.get("available_count")
+    if count is None:
+        return ""
+    if count == 0:
+        return '<div class="card-meta">Нет в наличии</div>'
+    return f'<div class="card-meta">В продаже: {count} {plural_ru(count, "объект", "объекта", "объектов")}</div>'
+
+
 def card(obj):
     """Карточка объекта в сетке."""
 
@@ -494,6 +503,7 @@ def card(obj):
             else ""
         )
         + f'<div class="card-price">{_price_card(obj.get("price"), obj.get("currency"))}</div>'
+        + listing_quantity_html(obj)
         + listing_date_html(obj)
         + ('<div class="card-meta">Есть видео</div>' if obj.get("videos") else '')
         + '</div></a>'
