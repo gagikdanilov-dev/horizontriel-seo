@@ -28,6 +28,13 @@ def clean(value):
     return " ".join(str(value or "").split())
 
 
+def available_count(record):
+    count = record.get("available_count")
+    if record.get("available_count_known") is True and type(count) is int and count >= 0:
+        return count
+    return None
+
+
 def complex_label(value):
     title = str(value or "").strip()
     if not title or re.match(r"^жк(?=$|[\s«»\"'“”„(])", title, re.I):

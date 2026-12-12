@@ -19,14 +19,16 @@ SEO-стратегия:
 import os
 import sys
 import json
+import re
 import shutil
 import urllib.request
+from urllib.error import HTTPError
 from datetime import date
 from urllib.parse import urlparse, quote
 
 import config as C
 from geography import DIRECTORY, build_directory, catalog_jump, in_home_region, listing_types, location
-from listing_contract import COUNTRY_CODES, basement_floor, country_for, currency_for, file_urls, iso_date, newest_first, normalize_price
+from listing_contract import COUNTRY_CODES, available_count, basement_floor, country_for, currency_for, file_urls, iso_date, newest_first, normalize_price
 from config import (
     slugify,
     type_meta,
@@ -44,6 +46,7 @@ from templates import (
     breadcrumbs_html,
     footer,
     listing_date_html,
+    listing_quantity_html,
     country_links,
 )
 
@@ -72,13 +75,17 @@ def fetch_listings():
         "completion_date,promotion,price,area,living_area,kitchen_area,year,floor,"
         "floors,rooms,land,land_purpose,plot_frontage,wall_material,communications,"
         "condition,deal,published,featured,sort_order,features,images,floorplans,videos,"
-        "currency,published_at,created,updated"
+        "currency,published_at,created,updated,available_count,available_count_known,catalog_archived"
     )
     url = (
         f"{C.PB_URL}/api/collections/{C.PB_COLLECTION}/records"
         f"?filter=(published=true)&sort=-created,id"
         f"&perPage=500&fields={quote(fields)}"
     )
+    return fetch_record_pages(url)
+
+
+def fetch_record_pages(url):
     rows = {}
     page_number = 1
     while True:
@@ -88,6 +95,24 @@ def fetch_listings():
         if page_number >= int(data.get("totalPages", 1)):
             return list(rows.values())
         page_number += 1
+
+
+def fetch_listing_redirects():
+    url = f"{C.PB_URL}/api/collections/listing_redirects/records?fields=id,target&sort=id&perPage=200"
+    try:
+        records = fetch_record_pages(url)
+    except HTTPError as error:
+        # Older deployments have no redirect collection until the inventory release.
+        if error.code == 404:
+            return {}
+        raise
+    redirects = {}
+    for record in records:
+        old, target = record.get("id"), record.get("target")
+        if old != target and all(isinstance(value, str) and re.fullmatch(r"[a-z0-9]{15}", value)
+                                 for value in (old, target)):
+            redirects[old] = target
+    return redirects
 
 
 def fetch_settings():
@@ -158,6 +183,7 @@ def normalize(r):
         "completion_date": r.get("completion_date"),
         "promotion": r.get("promotion"),
         "price": normalize_price(r.get("price")),
+        "available_count": available_count(r),
         "currency": currency_for(r),
         "_currency_explicit": bool(str(r.get("currency") or "").strip()) or bool(r.get("_currency_explicit")),
         "area": r.get("area"),
@@ -867,6 +893,7 @@ def render_object(o, settings, similar, metadata=None):
         + f'<h1>{esc(o.get("title") or "Объект недвижимости")}</h1>'
         + listing_date_html(o)
         + price_row
+        + listing_quantity_html(o)
         + catalog_jump(tmeta["slug"] if o.get("type") else "",
                        country=country, region=region, city=city or None)
         + params
@@ -923,8 +950,13 @@ def render_object(o, settings, similar, metadata=None):
     if o.get("price") and o.get("currency"):
         ld_listing["offers"] = {
             "@type": "Offer", "priceCurrency": o["currency"], "price": o["price"],
-            "availability": "https://schema.org/InStock", "url": url_abs,
+            "url": url_abs,
         }
+        count = o.get("available_count")
+        if count is not None:
+            ld_listing["offers"]["availability"] = (
+                "https://schema.org/InStock" if count else "https://schema.org/OutOfStock"
+            )
 
     ld_bc = {
         "@context": "https://schema.org",
@@ -959,6 +991,7 @@ def render_object(o, settings, similar, metadata=None):
             ld_bc
         ],
         og_image=og_img,
+        robots="noindex, follow" if o.get("available_count") == 0 else "index, follow, max-image-preview:large",
     )
 
 
@@ -1987,6 +2020,7 @@ def empty_texts_region(r):
 def build():
     global _hub_seo_links_cache
 
+    migration_redirects = {}
     if SAMPLE:
         raw = json.load(
             open(
@@ -2011,11 +2045,12 @@ def build():
         )
         raw = fetch_listings()
         settings = fetch_settings()
+        migration_redirects = fetch_listing_redirects()
 
     all_objs = newest_first([
         normalize(r)
         for r in raw
-        if r.get("published") is not False
+        if r.get("published") is not False and r.get("catalog_archived") is not True
     ])
 
     # Read existing paths before clearing the static output; never change canonical
@@ -2028,10 +2063,13 @@ def build():
     published_urls = {o["id"]: o["url"] for o in all_objs}
     duplicate_redirects = {
         htseo_url_history[duplicate_id]: published_urls[target_id]
-        for duplicate_id, target_id in LISTING_DUPLICATE_TARGETS.items()
+        for duplicate_id, target_id in {**migration_redirects, **LISTING_DUPLICATE_TARGETS}.items()
         if duplicate_id in htseo_url_history and target_id in published_urls
+        and target_id not in migration_redirects and target_id not in LISTING_DUPLICATE_TARGETS
     }
     all_objs = [o for o in all_objs if o["url"] not in duplicate_redirects]
+    unavailable_objs = [o for o in all_objs if o["available_count"] == 0]
+    all_objs = [o for o in all_objs if o["available_count"] != 0]
 
     # Keep the established regional landing pages and their URLs. The geography
     # directory and individual listing pages cover the complete published inventory.
@@ -2206,15 +2244,15 @@ def build():
     for duplicate_path, target_path in duplicate_redirects.items():
         write_page(duplicate_path, render_listing_redirect(target_path), urls, index=False)
 
-    object_meta = distinct_object_metadata(all_objs)
+    object_meta = distinct_object_metadata(all_objs + unavailable_objs)
     by_area = {}
     for obj in all_objs:
         by_area.setdefault(location(obj)[:2], []).append(obj)
 
-    for o in all_objs:
+    for o in all_objs + unavailable_objs:
         similar = [
             s
-            for s in by_area[location(o)[:2]]
+            for s in by_area.get(location(o)[:2], [])
             if s["id"] != o["id"]
             and (
                 s.get("city")
@@ -2233,6 +2271,7 @@ def build():
                 object_meta[o["id"]],
             ),
             urls,
+            index=o["available_count"] != 0,
             lastmod=(
                 str(o.get("updatedAt"))[:10]
                 if o.get("updatedAt")
