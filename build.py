@@ -26,7 +26,7 @@ from urllib.parse import urlparse, quote
 
 import config as C
 from geography import DIRECTORY, build_directory, catalog_jump, in_home_region, listing_types, location
-from listing_contract import COUNTRY_CODES, basement_floor, country_for, currency_for, file_urls, iso_date, newest_first, normalize_price
+from listing_contract import COUNTRY_CODES, basement_floor, country_for, country_label, currency_for, file_urls, iso_date, newest_first, normalize_price
 from config import (
     slugify,
     type_meta,
@@ -471,8 +471,8 @@ def object_metadata(o):
             x
             for x in (
                 o.get("city"),
-                o.get("region"),
-                o.get("country")
+                country_label(o.get("region")),
+                country_label(o.get("country"))
             )
             if x
         ]
@@ -503,8 +503,8 @@ def object_metadata(o):
         [
             x
             for x in (
-                o.get("country"),
-                o.get("region"),
+                country_label(o.get("country")),
+                country_label(o.get("region")),
                 o.get("city"),
                 o.get("address")
             )
@@ -565,8 +565,8 @@ def render_object(o, settings, similar, metadata=None):
         dict.fromkeys([
             x
             for x in (
-                o.get("country"),
-                o.get("region"),
+                country_label(o.get("country")),
+                country_label(o.get("region")),
                 o.get("city")
             )
             if x
@@ -641,8 +641,8 @@ def render_object(o, settings, similar, metadata=None):
         if value not in (None, "", 0):
             params_list.append((label, value))
 
-    add("Страна", o.get("country"))
-    add("Регион", o.get("region"))
+    add("Страна", country_label(o.get("country")))
+    add("Регион", country_label(o.get("region")))
     add("Город", o.get("city"))
     add("ЖК", o.get("residential_complex"))
     completion = str(o.get("completion_date") or "").strip()
@@ -903,7 +903,7 @@ def render_object(o, settings, similar, metadata=None):
             **({"addressCountry": COUNTRY_CODES.get(o["country"], o["country"])} if o.get("country") else
                {"addressCountry": "RU"} if in_home_region(o) else {}),
             "addressRegion": (
-                o.get("region")
+                country_label(o.get("region"))
                 or ""
             ),
             "addressLocality": (
@@ -1251,7 +1251,7 @@ def render_hub(
 
     seo_desc = (
         f"{C.BRAND} — каталог недвижимости "
-        "в России, на Кипре, в Турции, ОАЭ и Испании. "
+        "в России, на Северном Кипре, в Турции, ОАЭ и Испании. "
         "Квартиры, дома, участки и коммерческие объекты. "
         "Выберите страну, город и подходящее предложение."
     )
@@ -1404,7 +1404,10 @@ def render_hub(
             "url": C.MAIN_SITE + "/",
             "email": settings["email"],
             "telephone": settings["tel"],
-            "areaServed": [{"@type": "Country", "name": name} for name in COUNTRY_CODES],
+            "areaServed": [
+                {"@type": "Place" if name == "Кипр" else "Country", "name": country_label(name)}
+                for name in COUNTRY_CODES
+            ],
             "sameAs": [
                 x
                 for x in (
