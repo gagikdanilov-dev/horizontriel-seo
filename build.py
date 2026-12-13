@@ -36,6 +36,8 @@ from config import (
     plural_ru,
     fmt_price_plain,
 )
+from geography import LEGACY_AREA_PATHS
+from listing_contract import country_label
 from templates import (
     esc,
     esc_attr,
@@ -136,6 +138,7 @@ def _norm_feature(s):
 
 
 def normalize(r):
+    country, region, city = location(r)
     feats_raw = r.get("features")
     feats = (
         feats_raw
@@ -148,10 +151,10 @@ def normalize(r):
         "title": r.get("title"),
         "type": r.get("type"),
         "tag": r.get("tag"),
-        "region": r.get("region"),
-        "country": country_for(r),
+        "region": region,
+        "country": country,
         "additional_types": r.get("additional_types") or [],
-        "city": canonical_city(r.get("city")),
+        "city": canonical_city(city),
         "address": r.get("address"),
         "desc": r.get("description"),
         "residential_complex": r.get("residential_complex"),
@@ -466,17 +469,8 @@ def object_metadata(o):
         o.get("title") or "Объект недвижимости"
     ]
 
-    loc = ", ".join(
-        [
-            x
-            for x in (
-                o.get("city"),
-                o.get("region"),
-                o.get("country")
-            )
-            if x
-        ]
-    )
+    place = [country_label(o.get("country")), country_label(o.get("region")), o.get("city")]
+    loc = ", ".join(dict.fromkeys(x for x in reversed(place) if x))
 
     if loc:
         title_bits.append(loc)
@@ -499,18 +493,7 @@ def object_metadata(o):
         f'{o.get("title") or "объект недвижимости"}'
     ]
 
-    dl = ", ".join(
-        [
-            x
-            for x in (
-                o.get("country"),
-                o.get("region"),
-                o.get("city"),
-                o.get("address")
-            )
-            if x
-        ]
-    )
+    dl = ", ".join(dict.fromkeys(x for x in [*place, o.get("address")] if x))
 
     if dl:
         d_bits.append(dl)
@@ -565,8 +548,8 @@ def render_object(o, settings, similar, metadata=None):
         dict.fromkeys([
             x
             for x in (
-                o.get("country"),
-                o.get("region"),
+                country_label(o.get("country")),
+                country_label(o.get("region")),
                 o.get("city")
             )
             if x
@@ -641,8 +624,9 @@ def render_object(o, settings, similar, metadata=None):
         if value not in (None, "", 0):
             params_list.append((label, value))
 
-    add("Страна", o.get("country"))
-    add("Регион", o.get("region"))
+    add("Страна", country_label(o.get("country")))
+    if country_label(o.get("region")) != country_label(o.get("country")):
+        add("Регион", country_label(o.get("region")))
     add("Город", o.get("city"))
     add("ЖК", o.get("residential_complex"))
     completion = str(o.get("completion_date") or "").strip()
@@ -903,7 +887,7 @@ def render_object(o, settings, similar, metadata=None):
             **({"addressCountry": COUNTRY_CODES.get(o["country"], o["country"])} if o.get("country") else
                {"addressCountry": "RU"} if in_home_region(o) else {}),
             "addressRegion": (
-                o.get("region")
+                country_label(o.get("region"))
                 or ""
             ),
             "addressLocality": (
@@ -1251,7 +1235,7 @@ def render_hub(
 
     seo_desc = (
         f"{C.BRAND} — каталог недвижимости "
-        "в России, на Кипре, в Турции, ОАЭ и Испании. "
+        "в России, на Северном Кипре, в Турции, ОАЭ и Испании. "
         "Квартиры, дома, участки и коммерческие объекты. "
         "Выберите страну, город и подходящее предложение."
     )
@@ -1404,7 +1388,10 @@ def render_hub(
             "url": C.MAIN_SITE + "/",
             "email": settings["email"],
             "telephone": settings["tel"],
-            "areaServed": [{"@type": "Country", "name": name} for name in COUNTRY_CODES],
+            "areaServed": [
+                {"@type": "Place" if name == "Кипр" else "Country", "name": country_label(name)}
+                for name in COUNTRY_CODES
+            ],
             "sameAs": [
                 x
                 for x in (
@@ -1486,7 +1473,9 @@ def write_page(
         )
 
 
-def render_listing_redirect(path):
+def render_listing_redirect(path, *, area=False):
+    title = "Подборка недвижимости" if area else "Карточка квартиры"
+    link = "Открыть подборку" if area else "Открыть карточку квартиры"
     destination = esc_attr(C.SITE_BASE + path)
     return f'''<!doctype html>
 <html lang="ru">
@@ -1495,8 +1484,8 @@ def render_listing_redirect(path):
 <meta name="robots" content="noindex,follow">
 <meta http-equiv="refresh" content="0; url={destination}">
 <link rel="canonical" href="{destination}">
-<title>Карточка квартиры</title>
-<p><a href="{destination}">Открыть карточку квартиры</a></p>
+<title>{title}</title>
+<p><a href="{destination}">{link}</a></p>
 </html>
 '''
 
@@ -2599,6 +2588,10 @@ def build():
             local_paths[path] = {obj["id"] for obj in v}
 
     build_directory(all_objs, local_paths, write_page, urls)
+    indexed = {url for url, _ in urls}
+    for old_path, target_path in LEGACY_AREA_PATHS.items():
+        if C.SITE_BASE + target_path in indexed and C.SITE_BASE + old_path not in indexed:
+            write_page(old_path, render_listing_redirect(target_path, area=True), urls, index=False)
 
     # HT_BRAND_LANDINGS_V1
     from ht_landings import build_landings

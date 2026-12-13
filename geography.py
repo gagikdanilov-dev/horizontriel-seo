@@ -8,10 +8,20 @@ from urllib.parse import urlencode
 
 import config as C
 from templates import breadcrumbs_html, card, country_links, esc, esc_attr, page
-from listing_contract import LEGACY_RUSSIAN_REGION, country_for, newest_first
+from listing_contract import LEGACY_RUSSIAN_REGION, country_for, country_label, newest_first
 
 
 DIRECTORY = "/geografiya/"
+
+# Published before the spelling variants were merged. Keep working even
+# after the last source record with a legacy spelling is edited.
+LEGACY_AREA_PATHS = {
+    "/geografiya/kislovodsk-dda9f2a45f2707b8/kvartiry/": "/gorod/kislovodsk/kvartiry/",
+    "/geografiya/inozemcevo-71da0bccac36253b/uchastki/": "/gorod/inozemcevo/uchastki/",
+    "/gorod/pos-inozemcevo/": "/gorod/inozemcevo/",
+    "/gorod/pos-inozemcevo/uchastki/": "/gorod/inozemcevo/uchastki/",
+}
+
 ALIASES = {key.casefold(): key for key in C.TYPE_META}
 ALIASES.update({
     "квартиры": "Квартира", "дома": "Дом", "коттедж": "Дом",
@@ -34,7 +44,8 @@ def location(obj):
     country = country_for(obj)
     region = clean(obj.get("region"))
     city = clean(obj.get("city"))
-    if country == "Россия" and region.casefold() == C.SEO_REGION.casefold():
+    if country == "Россия" and region.casefold() in {C.SEO_REGION.casefold(), LEGACY_RUSSIAN_REGION.casefold()}:
+        region = C.SEO_REGION
         if city.casefold() in {"пос. иноземцево", "посёлок иноземцево", "поселок иноземцево"}:
             city = "Иноземцево"
     return country, region, city
@@ -153,20 +164,14 @@ def build_directory(objects, local_paths, write_page, urls):
                 continue
             rows = newest_first(rows)
             country, region, city = names[identity]
-            area = " · ".join(dict.fromkeys(x for x in (country, region) if x))
+            area = " · ".join(dict.fromkeys(country_label(x) for x in (country, region) if x))
             local_path = f'/gorod/{C.slugify(city)}/{category}/'
             # Use an existing regional URL only if it contains this exact collection.
             ids = {row["id"] for row in rows}
             if in_home_region(rows[0]) and local_paths.get(local_path) == ids:
                 path = local_path
             else:
-                # This exact legacy region already had a public directory URL
-                # when its country was unknown. Correct its label/filter while
-                # retaining that URL; explicit foreign countries stay distinct.
-                path_identity = (("", identity[1], identity[2])
-                                 if country == "Россия" and region.casefold() == LEGACY_RUSSIAN_REGION.casefold()
-                                 else identity)
-                digest = sha256(json.dumps(path_identity, ensure_ascii=False).encode()).hexdigest()[:16]
+                digest = sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()[:16]
                 slug = C.slugify(city)[:60] or "city"
                 path = f'{DIRECTORY}{slug}-{digest}/{category}/'
                 heading = " — ".join(x for x in (meta["plural"], city, area) if x)

@@ -5,6 +5,7 @@ import html as _html
 import json
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
+from listing_contract import country_label
 
 import config as C
 from config import BRAND, SITE_BASE, MAIN_SITE, COUNTRY_PAGES, fmt_price_plain
@@ -379,7 +380,7 @@ def country_links():
             if label == "Дубай":
                 filters["geo_city"] = "Дубай"
             destination = MAIN_SITE + "/#catalog?" + urlencode(filters)
-        links.append((label, destination))
+        links.append((country_label(label), destination))
     return ('<div class="country-links" role="navigation" aria-label="Недвижимость по странам">'
             + ''.join(f'<a href="{esc_attr(url)}">{esc(label)}</a>' for label, url in links)
             + '</div>')
@@ -392,8 +393,8 @@ def card(obj):
         dict.fromkeys([
             x
             for x in (
-                obj.get("country"),
-                obj.get("region"),
+                country_label(obj.get("country")),
+                country_label(obj.get("region")),
                 obj.get("city")
             )
             if x
@@ -406,7 +407,7 @@ def card(obj):
             for x in (
                 obj.get("title"),
                 obj.get("type"),
-                obj.get("region"),
+                country_label(obj.get("region")),
                 obj.get("city")
             )
             if x
