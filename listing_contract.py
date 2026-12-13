@@ -14,7 +14,8 @@ import config as C
 COUNTRY_CODES = {"Россия": "RU", "Кипр": "CY", "Турция": "TR", "ОАЭ": "AE", "Испания": "ES"}
 COUNTRY_ALIASES = {
     "Россия": ("ru", "rus", "russia", "россия", "российская федерация"),
-    "Кипр": ("cy", "cyp", "cyprus", "кипр"),
+    "Кипр": ("cy", "cyp", "cyprus", "кипр", "северный кипр", "northern cyprus", "north cyprus",
+             "kuzey kıbrıs", "βόρεια κύπρος", "شمال قبرص", "chipre del norte"),
     "Турция": ("tr", "tur", "turkey", "türkiye", "турция"),
     "ОАЭ": ("ae", "are", "uae", "united arab emirates", "оаэ", "объединённые арабские эмираты", "объединенные арабские эмираты", "дубай", "dubai"),
     "Испания": ("es", "esp", "spain", "españa", "испания"),
@@ -58,6 +59,16 @@ def country_for(obj):
     # Older records sometimes store the country in region. Retain region in the
     # normalized record so existing filters and links continue to match it.
     return _COUNTRIES.get(region.casefold(), "")
+
+
+def country_label(value):
+    """Public destination name; keep the historical country key for routing/ISO.
+
+    Only recognized whole values are mapped. Free-text addresses/descriptions
+    and the underlying listing data are never rewritten here.
+    """
+    value = clean(value)
+    return "Северный Кипр" if _COUNTRIES.get(value.casefold()) == "Кипр" else value
 
 
 def currency_for(obj):

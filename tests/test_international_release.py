@@ -147,11 +147,11 @@ class InternationalIntegration(unittest.TestCase):
         self.assertEqual(country_for(legacy), "Россия")
         normalized = build.normalize(legacy)
         self.assertEqual((normalized["country"], normalized["currency"], normalized["region"]),
-                         ("Россия", "RUB", "Ставропольский"))
+                         ("Россия", "RUB", C.SEO_REGION))
         self.assertEqual(currency_for(normalized), "RUB")
-        self.assertEqual(geography.location(normalized), ("Россия", "Ставропольский", "Кисловодск"))
-        # Preserve regional membership and its established URL scheme as well as raw region.
-        self.assertFalse(geography.in_home_region(normalized))
+        self.assertEqual(geography.location(normalized), ("Россия", C.SEO_REGION, "Кисловодск"))
+        self.assertTrue(geography.in_home_region(normalized))
+        self.assertEqual(legacy["region"], "Ставропольский")
         self.assertEqual(country_for(foreign), "Испания")
         self.assertEqual(build.normalize(foreign)["currency"], "EUR")
         self.assertIsNone(currency_for(dict(foreign, currency="")))
@@ -176,7 +176,7 @@ class InternationalIntegration(unittest.TestCase):
             self.assertEqual(doc.tags("link", rel="canonical")[0]["href"], C.SITE_BASE + retained[legacy["id"]])
             listing = doc.structured[0]
             self.assertEqual(listing["address"]["addressCountry"], "RU")
-            self.assertEqual(listing["address"]["addressRegion"], "Ставропольский")
+            self.assertEqual(listing["address"]["addressRegion"], C.SEO_REGION)
             self.assertEqual(listing["offers"]["priceCurrency"], "RUB")
             self.assertEqual(listing["offers"]["price"], 13_000_000)
             self.assertIn(C.fmt_price_plain(13_000_000, "RUB"), html)
@@ -185,25 +185,58 @@ class InternationalIntegration(unittest.TestCase):
             self.assertEqual(foreign_ld["address"]["addressRegion"], "Ставропольский")
             self.assertEqual(foreign_ld["offers"]["priceCurrency"], "EUR")
             feed = json.loads((root / "dist/geografiya/cities.json").read_text())
-            local = next(x for x in feed["kvartiry"] if x["area"] == "Россия · Ставропольский")
+            local = next(x for x in feed["kvartiry"] if x["area"] == "Россия · Ставропольский край")
             overseas = next(x for x in feed["kvartiry"] if x["area"] == "Испания · Ставропольский")
-            self.assertEqual(local["path"], legacy_directory)
-            self.assertEqual(local["count"], 2)
-            self.assertEqual(sum(x["area"] == "Россия · Ставропольский" for x in feed["kvartiry"]), 1)
+            self.assertEqual(local["path"], "/gorod/kislovodsk/kvartiry/")
+            self.assertEqual(local["count"], 4)
+            self.assertEqual(sum(x["area"].startswith("Россия") for x in feed["kvartiry"]), 1)
             self.assertNotEqual(overseas["path"], local["path"])
-            directory_html = page_text(root, legacy_directory)
+            redirect = Document(page_text(root, legacy_directory))
+            self.assertEqual(redirect.tags("link", rel="canonical")[0]["href"], C.SITE_BASE + local["path"])
+            self.assertEqual(redirect.tags("meta", **{"http-equiv": "refresh"})[0]["content"],
+                             "0; url=" + C.SITE_BASE + local["path"])
+            self.assertIn("noindex", redirect.tags("meta", name="robots")[0]["content"])
+            directory_html = page_text(root, local["path"])
             directory = Document(directory_html)
-            self.assertEqual(directory.tags("link", rel="canonical")[0]["href"], C.SITE_BASE + legacy_directory)
+            self.assertEqual(directory.tags("link", rel="canonical")[0]["href"], C.SITE_BASE + local["path"])
             self.assertIn(retained[legacy["id"]], directory.card_links())
             self.assertIn(history[explicit_russia["id"]], directory.card_links())
             jumps = [parse_qs(urlsplit(a["href"]).fragment.split("?", 1)[1])
                      for a in directory.tags("a") if "#catalog?" in a.get("href", "")]
             self.assertTrue(any(q.get("geo_country") == ["Россия"] and
-                                q.get("geo_region") == ["Ставропольский"] for q in jumps))
+                                q.get("geo_region") == [C.SEO_REGION] for q in jumps))
             urls = {n.text for n in ET.parse(root / "dist/sitemap.xml").iter() if n.tag.endswith("}loc")}
-            for path in [retained[legacy["id"]], legacy_directory, "/gorod/kislovodsk/",
+            self.assertNotIn(C.SITE_BASE + legacy_directory, urls)
+            for path in [retained[legacy["id"]], "/gorod/kislovodsk/",
                          "/gorod/kislovodsk/kvartiry/", "/region/stavropolskiy-kray/"]:
                 self.assertIn(C.SITE_BASE + path, urls)
+
+    def test_inozemtsevo_aliases_preserve_old_links_when_data_is_corrected(self):
+        market = "/gorod/inozemcevo/"
+        category = market + "uchastki/"
+        aliases = {
+            "/gorod/pos-inozemcevo/": market,
+            "/gorod/pos-inozemcevo/uchastki/": category,
+            "/geografiya/inozemcevo-71da0bccac36253b/uchastki/": category,
+        }
+        for city in ("пос. Иноземцево", "Иноземцево"):
+            rows = [record("plot01", city=city, type="Земля"),
+                    record("plot02", city="Иноземцево", type="Земля")]
+            with self.subTest(city=city), built(rows) as (root, _):
+                feed = json.loads((root / "dist/geografiya/cities.json").read_text())
+                self.assertEqual(len(feed["uchastki"]), 1)
+                entry = feed["uchastki"][0]
+                self.assertEqual((entry["city"], entry["path"], entry["count"]), ("Иноземцево", category, 2))
+                self.assertEqual(len(Document(page_text(root, category)).card_links()), 2)
+                sitemap = (root / "dist/sitemap.xml").read_text()
+                for old, new in aliases.items():
+                    doc = Document(page_text(root, old))
+                    self.assertIn("noindex", doc.tags("meta", name="robots")[0]["content"])
+                    self.assertEqual(doc.tags("link", rel="canonical")[0]["href"], C.SITE_BASE + new)
+                    self.assertEqual(doc.tags("meta", **{"http-equiv": "refresh"})[0]["content"],
+                                     "0; url=" + C.SITE_BASE + new)
+                    self.assertNotIn(C.SITE_BASE + old, sitemap)
+                    self.assertIn(C.SITE_BASE + new, sitemap)
 
     def test_full_build_keeps_international_inventory_and_regional_urls(self):
         rows = inventory()
