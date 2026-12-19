@@ -88,7 +88,7 @@ def inventory():
 
 
 @contextmanager
-def built(records, paths=None):
+def built(records, paths=None, aliases=None):
     with tempfile.TemporaryDirectory(prefix="horizontriel-seo-tests-") as tmp, ExitStack() as stack:
         root = Path(tmp)
         (root / ".horizontriel-seo-stable-urls.json").write_text(
@@ -97,6 +97,7 @@ def built(records, paths=None):
         stack.enter_context(patch.object(build, "SAMPLE", False))
         stack.enter_context(patch.object(build, "fetch_listings", return_value=records))
         stack.enter_context(patch.object(build, "fetch_settings", return_value=dict(C.FALLBACK_SETTINGS)))
+        stack.enter_context(patch.object(build, "fetch_listing_redirects", return_value=aliases or {}))
         stack.enter_context(patch("urllib.request.urlopen", side_effect=AssertionError("Network is forbidden in offline tests")))
         log = io.StringIO()
         with redirect_stdout(log):
@@ -113,6 +114,38 @@ def paths_for(root):
 
 
 class InternationalIntegration(unittest.TestCase):
+    def test_inventory_and_aliases_preserve_only_public_links(self):
+        in_stock = record("stock1", currency="RUB", available_count=4, available_count_known=True)
+        out_of_stock = record("stock0", currency="RUB", available_count=0, available_count_known=True)
+        unknown = record("stocku", currency="RUB", available_count=0, available_count_known=False)
+        archived = record("old001", catalog_archived=True)
+        secret = record("secret", published=False)
+        private_id = "syntheticold002"
+        public_path = "/obekt/old-old001/"
+        private_path = "/obekt/private-old002/"
+        records = [in_stock, out_of_stock, unknown, archived, secret]
+        history = {archived["id"]: public_path, private_id: private_path}
+        aliases = {archived["id"]: in_stock["id"], private_id: secret["id"]}
+        with built(records, history, aliases) as (root, _):
+            paths = paths_for(root)
+            hub = page_text(root, "/")
+            self.assertIn("В продаже: 4 объекта", hub)
+            self.assertNotIn(paths[out_of_stock["id"]], hub)
+            self.assertIn(paths[unknown["id"]], hub)
+            unavailable = page_text(root, paths[out_of_stock["id"]])
+            self.assertIn("Нет в наличии", unavailable)
+            self.assertEqual(Document(unavailable).structured[0]["offers"]["availability"], "https://schema.org/OutOfStock")
+            current = Document(page_text(root, paths[in_stock["id"]])).structured[0]["offers"]
+            self.assertEqual(current["price"], in_stock["price"])
+            self.assertEqual(current["availability"], "https://schema.org/InStock")
+            uncertain = Document(page_text(root, paths[unknown["id"]])).structured[0]["offers"]
+            self.assertNotIn("availability", uncertain)
+            self.assertIn(C.SITE_BASE + paths[in_stock["id"]], page_text(root, public_path))
+            self.assertFalse((root / "dist" / private_path.strip("/") / "index.html").exists())
+            sitemap = (root / "dist/sitemap.xml").read_text(encoding="utf-8")
+            self.assertNotIn(public_path, sitemap)
+            self.assertNotIn(paths[out_of_stock["id"]], sitemap)
+
     def test_listing_labels_preserve_complex_names_and_distinguish_unit_floor(self):
         valid = record("unit", residential_complex='жк\u00a0«Волна»', floor=6, floors=12, kitchen_area=11.3)
         basement = record("below", description="Первая линия. Цокольный этаж. В продаже два помещения.", floor=1,
